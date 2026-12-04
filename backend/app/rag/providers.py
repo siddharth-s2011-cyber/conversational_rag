@@ -20,7 +20,7 @@ def get_gemini_client() -> genai.Client:
         raise RuntimeError("GEMINI_API_KEY must be set when using Gemini providers.")
     return genai.Client(
         api_key=settings.GEMINI_API_KEY,
-        http_options=types.HttpOptions(timeout=15000),
+        http_options=types.HttpOptions(timeout=30000),
     )
 
 
@@ -33,7 +33,10 @@ def _l2_normalize(vector: list[float]) -> list[float]:
 
 def _is_transient_gemini_error(exc: Exception) -> bool:
     msg = str(exc).upper()
-    return any(code in msg for code in ("429", "503", "RESOURCE_EXHAUSTED", "UNAVAILABLE"))
+    return any(
+        code in msg
+        for code in ("429", "503", "504", "RESOURCE_EXHAUSTED", "UNAVAILABLE", "DEADLINE_EXCEEDED")
+    )
 
 
 class GeminiEmbeddings(Embeddings):
