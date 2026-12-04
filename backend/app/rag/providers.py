@@ -1,6 +1,7 @@
 import json
 import math
 import re
+import time
 from functools import lru_cache
 
 from google import genai
@@ -30,21 +31,30 @@ def _l2_normalize(vector: list[float]) -> list[float]:
 class GeminiEmbeddings(Embeddings):
     """LangChain Embeddings adapter using the official google-genai SDK."""
 
-    def __init__(self, batch_size: int = 50) -> None:
+    def __init__(self, batch_size: int = 100) -> None:
         self.settings = get_settings()
         self.batch_size = batch_size
 
     def _embed_batch(self, texts: list[str], task_type: str) -> list[list[float]]:
         client = get_gemini_client()
-        response = client.models.embed_content(
-            model=self.settings.GEMINI_EMBEDDING_MODEL,
-            contents=texts,
-            config=types.EmbedContentConfig(
-                task_type=task_type,
-                output_dimensionality=self.settings.GEMINI_EMBEDDING_DIM,
-            ),
-        )
-        return [_l2_normalize(list(item.values)) for item in response.embeddings]
+        for attempt in range(4):
+            try:
+                response = client.models.embed_content(
+                    model=self.settings.GEMINI_EMBEDDING_MODEL,
+                    contents=texts,
+                    config=types.EmbedContentConfig(
+                        task_type=task_type,
+                        output_dimensionality=self.settings.GEMINI_EMBEDDING_DIM,
+                    ),
+                )
+                return [_l2_normalize(list(item.values)) for item in response.embeddings]
+            except Exception as exc:
+                msg = str(exc)
+                if ("429" in msg or "RESOURCE_EXHAUSTED" in msg) and attempt < 3:
+                    time.sleep(2 ** (attempt + 1))
+                    continue
+                raise
+        raise RuntimeError("Embedding request failed after retries.")
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         if not texts:

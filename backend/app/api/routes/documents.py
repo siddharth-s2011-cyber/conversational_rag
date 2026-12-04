@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from app.core.cache import ChatCache
 from app.core.security import get_current_user
 from app.db.models import User
-from app.rag.ingestion import ingest_file
+from app.rag.ingestion import ingest_file_chunks
 from app.rag.retriever import bm25_manager
 from app.schemas.chat import IngestResponse
 
@@ -56,12 +56,18 @@ def upload_document(
     with dest_path.open("wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
 
-    chunks_added = ingest_file(dest_path)
-    bm25_manager.refresh()
+    chunks = ingest_file_chunks(dest_path)
+    if not chunks:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No readable text could be extracted from this file.",
+        )
+
+    bm25_manager.add_documents(chunks)
     corpus_version = ChatCache().bump_corpus_version()
 
     return IngestResponse(
         filename=safe_name,
-        chunks_added=chunks_added,
+        chunks_added=len(chunks),
         corpus_version=corpus_version,
     )

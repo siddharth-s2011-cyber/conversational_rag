@@ -92,14 +92,18 @@ def split_documents(docs: list[Document]) -> list[Document]:
     return chunks
 
 
-def ingest_file(file_path: Path) -> int:
+def ingest_file_chunks(file_path: Path) -> list[Document]:
     raw_docs = load_single_file(file_path)
     chunks = split_documents(raw_docs)
     if not chunks:
-        return 0
+        return []
     vector_store = get_vector_store()
     vector_store.add_documents(chunks)
-    return len(chunks)
+    return chunks
+
+
+def ingest_file(file_path: Path) -> int:
+    return len(ingest_file_chunks(file_path))
 
 
 def ingest_directory(docs_dir: Path) -> int:

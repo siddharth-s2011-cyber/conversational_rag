@@ -69,6 +69,13 @@ class BM25IndexManager:
         else:
             self._bm25 = None
 
+    def add_documents(self, new_docs: list[Document]) -> None:
+        if not new_docs:
+            return
+        self._docs.extend(new_docs)
+        tokenized_corpus = [tokenize(doc.page_content) for doc in self._docs]
+        self._bm25 = BM25Okapi(tokenized_corpus)
+
     def search(self, query: str, k: int = 8) -> list[Document]:
         if self._bm25 is None:
             self.refresh()

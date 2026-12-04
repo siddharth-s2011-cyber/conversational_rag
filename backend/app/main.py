@@ -34,6 +34,20 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title=settings.APP_NAME, lifespan=lifespan)
 
+
+@app.middleware("http")
+async def catch_unhandled_errors(request: Request, call_next):
+    try:
+        return await call_next(request)
+    except Exception as exc:
+        logger.exception("Unhandled server error: %s", exc)
+        return JSONResponse(
+            status_code=500,
+            content={"detail": f"Server error: {exc}"},
+        )
+
+
+# Added AFTER catch_unhandled_errors so CORSMiddleware wraps 500 responses too
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
@@ -45,15 +59,6 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(chat.router)
 app.include_router(documents.router)
-
-
-@app.exception_handler(Exception)
-def unhandled_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
-    logger.exception("Unhandled server error: %s", exc)
-    return JSONResponse(
-        status_code=500,
-        content={"detail": f"Server error: {exc}"},
-    )
 
 
 @app.get("/api/health")

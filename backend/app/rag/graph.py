@@ -1,5 +1,6 @@
+import re
 from functools import lru_cache
-from typing import Annotated, TypedDict
+from typing import Annotated, Literal, TypedDict
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langgraph.checkpoint.postgres import PostgresSaver
@@ -14,9 +15,77 @@ from app.rag.retriever import get_llm, hybrid_retrieve_and_rerank
 
 class RagState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
+    route: str
     rewritten_query: str
     retrieved_docs: list[dict]
     answer: str
+
+
+_DIRECT_CHAT_PATTERN = re.compile(
+    r"^\s*(?:"
+    r"hi|hello|hey|yo|hola|namaste|"
+    r"good\s+(?:morning|afternoon|evening|night)|"
+    r"how\s+are\s+you(?:\s+doing)?|"
+    r"what(?:'s|\s+is)\s+up|"
+    r"thanks?(?:\s+you)?|ty|ok(?:ay)?|cool|great|nice|awesome|"
+    r"bye|goodbye|see\s+you|"
+    r"who\s+are\s+you|what\s+can\s+you\s+do"
+    r")[!.\s,?]*$",
+    re.IGNORECASE,
+)
+
+
+def route_query_node(state: RagState) -> dict:
+    latest_message = str(state["messages"][-1].content).strip()
+
+    # Fast-path: zero extra LLM calls for obvious greetings / small talk
+    if _DIRECT_CHAT_PATTERN.match(latest_message):
+        return {"route": "direct"}
+
+    # Lightweight LLM intent check for ambiguous non-document prompts
+    llm = get_llm(temperature=0.0)
+    response = llm.invoke(
+        [
+            SystemMessage(
+                content=(
+                    "Classify whether the user's latest message requires searching uploaded documents.\n"
+                    "- Reply DIRECT for greetings, small talk, thanks, assistant capability questions, "
+                    "or formatting/rephrasing requests about the previous reply.\n"
+                    "- Reply RETRIEVE for any factual, technical, or document-related question.\n"
+                    "Output ONLY one word: DIRECT or RETRIEVE."
+                )
+            ),
+            HumanMessage(content=latest_message),
+        ]
+    )
+    decision = response.content.strip().upper()
+    route = "direct" if decision.startswith("DIRECT") else "rag"
+    return {"route": route}
+
+
+def route_decision(state: RagState) -> Literal["direct", "rag"]:
+    return "direct" if state.get("route") == "direct" else "rag"
+
+
+def direct_chat_node(state: RagState) -> dict:
+    latest_question = str(state["messages"][-1].content)
+    system_prompt = SystemMessage(
+        content=(
+            "You are a friendly, concise AI assistant with access to a document knowledge base. "
+            "Respond naturally to conversational messages and let the user know they can ask "
+            "questions about their uploaded documents anytime."
+        )
+    )
+    llm = get_llm(temperature=0.4)
+    recent_messages = state["messages"][-8:]
+    response = llm.invoke([system_prompt, *recent_messages])
+
+    return {
+        "messages": [AIMessage(content=response.content)],
+        "answer": response.content,
+        "rewritten_query": latest_question,
+        "retrieved_docs": [],
+    }
 
 
 def contextualize_query_node(state: RagState) -> dict:
@@ -130,11 +199,22 @@ def get_rag_graph():
     checkpointer.setup()
 
     builder = StateGraph(RagState)
+    builder.add_node("route_query", route_query_node)
+    builder.add_node("direct_chat", direct_chat_node)
     builder.add_node("contextualize_query", contextualize_query_node)
     builder.add_node("retrieve", retrieve_node)
     builder.add_node("generate", generate_node)
 
-    builder.add_edge(START, "contextualize_query")
+    builder.add_edge(START, "route_query")
+    builder.add_conditional_edges(
+        "route_query",
+        route_decision,
+        {
+            "direct": "direct_chat",
+            "rag": "contextualize_query",
+        },
+    )
+    builder.add_edge("direct_chat", END)
     builder.add_edge("contextualize_query", "retrieve")
     builder.add_edge("retrieve", "generate")
     builder.add_edge("generate", END)
