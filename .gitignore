@@ -1,0 +1,9 @@
+.venv/
+.idea/
+__pycache__/
+*.pyc
+backend/.env
+backend/models/
+backend/data/docs/
+frontend/node_modules/
+frontend/dist/
