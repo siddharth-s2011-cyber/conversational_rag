@@ -20,7 +20,12 @@ def get_redis_client() -> redis.Redis | None:
         )
         return None
     try:
-        return redis.Redis.from_url(url, decode_responses=True)
+        return redis.Redis.from_url(
+            url,
+            decode_responses=True,
+            socket_connect_timeout=3,
+            socket_timeout=3,
+        )
     except Exception as exc:
         logger.warning("Failed to initialize Redis client; caching disabled: %s", exc)
         return None

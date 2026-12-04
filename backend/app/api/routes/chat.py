@@ -127,11 +127,12 @@ def send_message(
     db.add(user_msg)
     session.updated_at = datetime.now(timezone.utc)
     db.commit()
-    db.refresh(user_msg)
+    user_text = user_msg.content
+    user_msg_resp = MessageResponse.model_validate(user_msg)
     cache.invalidate_session_messages(session_id)
 
     cache_hit = False
-    cached_rag = cache.get_rag_answer(user_msg.content) if existing_count == 0 else None
+    cached_rag = cache.get_rag_answer(user_text) if existing_count == 0 else None
 
     if cached_rag is not None:
         answer = cached_rag["answer"]
@@ -141,13 +142,13 @@ def send_message(
             {"configurable": {"thread_id": session_id}},
             {
                 "messages": [
-                    HumanMessage(content=user_msg.content),
+                    HumanMessage(content=user_text),
                     AIMessage(content=answer),
                 ]
             },
         )
     else:
-        rag_result = run_rag_turn(thread_id=session_id, user_message=user_msg.content)
+        rag_result = run_rag_turn(thread_id=session_id, user_message=user_text)
         answer = rag_result["answer"]
         sources = rag_result["sources"]
         cache.set_rag_answer(
@@ -163,14 +164,13 @@ def send_message(
     )
     db.add(assistant_msg)
     session.updated_at = datetime.now(timezone.utc)
-
     db.commit()
-    db.refresh(assistant_msg)
+    assistant_msg_resp = MessageResponse.model_validate(assistant_msg)
 
     cache.invalidate_session_messages(session_id)
 
     return SendMessageResponse(
-        user_message=MessageResponse.model_validate(user_msg),
-        assistant_message=MessageResponse.model_validate(assistant_msg),
+        user_message=user_msg_resp,
+        assistant_message=assistant_msg_resp,
         cache_hit=cache_hit,
     )

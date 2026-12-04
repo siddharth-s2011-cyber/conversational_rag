@@ -18,7 +18,10 @@ def get_gemini_client() -> genai.Client:
     settings = get_settings()
     if not settings.GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY must be set when using Gemini providers.")
-    return genai.Client(api_key=settings.GEMINI_API_KEY)
+    return genai.Client(
+        api_key=settings.GEMINI_API_KEY,
+        http_options=types.HttpOptions(timeout=15000),
+    )
 
 
 def _l2_normalize(vector: list[float]) -> list[float]:
@@ -129,22 +132,19 @@ class GeminiChatAdapter:
 
         last_exc: Exception | None = None
         for model_name in candidate_models:
-            for attempt in range(2):
-                try:
-                    response = client.models.generate_content(
-                        model=model_name,
-                        contents=contents,
-                        config=config,
-                    )
-                    return AIMessage(content=(response.text or "").strip())
-                except Exception as exc:
-                    last_exc = exc
-                    if _is_transient_gemini_error(exc) and attempt == 0:
-                        time.sleep(1.5)
-                        continue
-                    if _is_transient_gemini_error(exc) or "NOT_FOUND" in str(exc).upper():
-                        break
-                    raise
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=config,
+                )
+                return AIMessage(content=(response.text or "").strip())
+            except Exception as exc:
+                last_exc = exc
+                if _is_transient_gemini_error(exc) or "NOT_FOUND" in str(exc).upper():
+                    time.sleep(0.5)
+                    continue
+                raise
 
         assert last_exc is not None
         raise last_exc

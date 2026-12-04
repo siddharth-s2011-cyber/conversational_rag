@@ -143,7 +143,7 @@ def generate_hyde_document(query: str) -> str:
         HumanMessage(content=query),
     ]
     response = llm.invoke(prompt)
-    return response.content.strip()
+    return response.content.strip() or query
 
 
 def reciprocal_rank_fusion(

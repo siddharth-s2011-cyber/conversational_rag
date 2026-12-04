@@ -76,7 +76,7 @@ export default function ChatWindow({
                 <strong>Assistant</strong>
               </div>
               <div className="thinking-dots">
-                Running hybrid retrieval &amp; ChatOllama...
+                Thinking...
               </div>
             </div>
           )}

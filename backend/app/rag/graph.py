@@ -184,11 +184,17 @@ def get_pg_pool() -> ConnectionPool:
     settings = get_settings()
     return ConnectionPool(
         conninfo=settings.psycopg_database_url,
+        min_size=1,
         max_size=10,
+        timeout=15.0,
+        max_idle=60.0,
+        max_lifetime=300.0,
+        check=ConnectionPool.check_connection,
         kwargs={
             "autocommit": True,
             "prepare_threshold": 0,
             "row_factory": dict_row,
+            "connect_timeout": 10,
         },
     )
 
