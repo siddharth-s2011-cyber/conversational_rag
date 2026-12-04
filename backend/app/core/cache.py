@@ -11,9 +11,19 @@ logger = logging.getLogger(__name__)
 
 
 @lru_cache
-def get_redis_client() -> redis.Redis:
+def get_redis_client() -> redis.Redis | None:
     settings = get_settings()
-    return redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+    url = settings.REDIS_URL.strip().strip('"').strip("'")
+    if not url.startswith(("redis://", "rediss://", "unix://")):
+        logger.warning(
+            "Invalid or missing REDIS_URL scheme; Redis caching disabled until a redis:// or rediss:// URL is set."
+        )
+        return None
+    try:
+        return redis.Redis.from_url(url, decode_responses=True)
+    except Exception as exc:
+        logger.warning("Failed to initialize Redis client; caching disabled: %s", exc)
+        return None
 
 
 class ChatCache:
@@ -29,6 +39,8 @@ class ChatCache:
         return f"chat:messages:{session_id}"
 
     def get_session_messages(self, session_id: str) -> list[dict] | None:
+        if self.client is None:
+            return None
         try:
             raw = self.client.get(self._messages_key(session_id))
             return json.loads(raw) if raw is not None else None
@@ -37,6 +49,8 @@ class ChatCache:
             return None
 
     def set_session_messages(self, session_id: str, messages: list[dict]) -> None:
+        if self.client is None:
+            return
         try:
             self.client.setex(
                 name=self._messages_key(session_id),
@@ -47,12 +61,16 @@ class ChatCache:
             logger.warning("Redis set_session_messages failed: %s", exc)
 
     def invalidate_session_messages(self, session_id: str) -> None:
+        if self.client is None:
+            return
         try:
             self.client.delete(self._messages_key(session_id))
         except redis.RedisError as exc:
             logger.warning("Redis invalidate_session_messages failed: %s", exc)
 
     def get_corpus_version(self) -> int:
+        if self.client is None:
+            return 1
         try:
             version = self.client.get(self.CORPUS_VERSION_KEY)
             return int(version) if version is not None else 1
@@ -61,6 +79,8 @@ class ChatCache:
             return 1
 
     def bump_corpus_version(self) -> int:
+        if self.client is None:
+            return 1
         try:
             return int(self.client.incr(self.CORPUS_VERSION_KEY))
         except redis.RedisError as exc:
@@ -74,6 +94,8 @@ class ChatCache:
         return f"rag:answer:v{version}:{digest}"
 
     def get_rag_answer(self, query: str) -> dict | None:
+        if self.client is None:
+            return None
         try:
             raw = self.client.get(self._rag_answer_key(query))
             return json.loads(raw) if raw is not None else None
@@ -82,6 +104,8 @@ class ChatCache:
             return None
 
     def set_rag_answer(self, query: str, payload: dict) -> None:
+        if self.client is None:
+            return
         try:
             self.client.setex(
                 name=self._rag_answer_key(query),
