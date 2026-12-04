@@ -28,6 +28,11 @@ def _l2_normalize(vector: list[float]) -> list[float]:
     return [v / norm for v in vector]
 
 
+def _is_transient_gemini_error(exc: Exception) -> bool:
+    msg = str(exc).upper()
+    return any(code in msg for code in ("429", "503", "RESOURCE_EXHAUSTED", "UNAVAILABLE"))
+
+
 class GeminiEmbeddings(Embeddings):
     """LangChain Embeddings adapter using the official google-genai SDK."""
 
@@ -49,8 +54,7 @@ class GeminiEmbeddings(Embeddings):
                 )
                 return [_l2_normalize(list(item.values)) for item in response.embeddings]
             except Exception as exc:
-                msg = str(exc)
-                if ("429" in msg or "RESOURCE_EXHAUSTED" in msg) and attempt < 3:
+                if _is_transient_gemini_error(exc) and attempt < 3:
                     time.sleep(2 ** (attempt + 1))
                     continue
                 raise
@@ -113,12 +117,37 @@ class GeminiChatAdapter:
             system_instruction="\n\n".join(system_parts) if system_parts else None,
         )
 
-        response = client.models.generate_content(
-            model=self.settings.GEMINI_MODEL,
-            contents=contents,
-            config=config,
+        candidate_models = list(
+            dict.fromkeys(
+                [
+                    self.settings.GEMINI_MODEL,
+                    "gemini-3.5-flash-lite",
+                    "gemini-flash-latest",
+                ]
+            )
         )
-        return AIMessage(content=(response.text or "").strip())
+
+        last_exc: Exception | None = None
+        for model_name in candidate_models:
+            for attempt in range(2):
+                try:
+                    response = client.models.generate_content(
+                        model=model_name,
+                        contents=contents,
+                        config=config,
+                    )
+                    return AIMessage(content=(response.text or "").strip())
+                except Exception as exc:
+                    last_exc = exc
+                    if _is_transient_gemini_error(exc) and attempt == 0:
+                        time.sleep(1.5)
+                        continue
+                    if _is_transient_gemini_error(exc) or "NOT_FOUND" in str(exc).upper():
+                        break
+                    raise
+
+        assert last_exc is not None
+        raise last_exc
 
 
 def gemini_rerank_candidates(
